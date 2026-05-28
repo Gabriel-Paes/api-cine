@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+data.json
+data_demo.json
+.env
+.env.local
+.claude
+.ngrok2/
+ngrok.yml
