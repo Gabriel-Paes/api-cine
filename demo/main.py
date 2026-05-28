@@ -25,6 +25,10 @@ LOG = []
 _battle_lock = threading.Lock()
 _battle = {"waiting": [], "results": [], "active": False}
 
+_db_write_lock = threading.Lock()
+_res_id_lock = threading.Lock()
+_res_id = [0]
+
 # ---------- helpers ----------
 
 def log(msg: str):
@@ -35,12 +39,19 @@ def log(msg: str):
 def load_db():
     if not os.path.exists(DB_FILE):
         return default_db()
-    with open(DB_FILE) as f:
-        return json.load(f)
+    try:
+        with open(DB_FILE) as f:
+            return json.load(f)
+    except json.JSONDecodeError:
+        log("⚠️  banco corrompido por escritas simultâneas — reinicializando")
+        data = default_db()
+        save_db(data)
+        return data
 
 def save_db(data):
-    with open(DB_FILE, "w") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    with _db_write_lock:
+        with open(DB_FILE, "w") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
 
 def default_db():
     return {
@@ -75,8 +86,18 @@ def default_db():
         "reservations": []
     }
 
-if not os.path.exists(DB_FILE):
-    save_db(default_db())
+def _init_db():
+    if not os.path.exists(DB_FILE):
+        save_db(default_db())
+        return
+    try:
+        with open(DB_FILE) as f:
+            data = json.load(f)
+            _res_id[0] = len(data.get("reservations", []))
+    except json.JSONDecodeError:
+        save_db(default_db())
+
+_init_db()
 
 # ---------- models ----------
 
@@ -342,9 +363,13 @@ def battle_start():
         # ⚠️ janela da race condition — todos passam aqui antes de qualquer um salvar
         time.sleep(2.0)
 
+        with _res_id_lock:
+            _res_id[0] += 1
+            res_num = _res_id[0]
+
         seat["available"] = False
         reservation = {
-            "id": f"res-{len(db['reservations']) + 1}",
+            "id": f"res-{res_num}",
             "user": user_name,
             "session_id": "sess-1",
             "seat_id": "A1",
@@ -401,6 +426,8 @@ def battle_reset():
         _battle["waiting"] = []
         _battle["results"] = []
         _battle["active"] = False
+    with _res_id_lock:
+        _res_id[0] = 0
     LOG = []
     save_db(default_db())
     log("BATTLE RESET — pronto para nova rodada")

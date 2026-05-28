@@ -30,8 +30,14 @@ DB_FILE = "data.json"
 def load_db():
     if not os.path.exists(DB_FILE):
         return default_db()
-    with open(DB_FILE) as f:
-        return json.load(f)
+    try:
+        with open(DB_FILE) as f:
+            return json.load(f)
+    except json.JSONDecodeError:
+        # ⚠️ arquivo corrompido por escritas simultâneas — consequência da race condition
+        data = default_db()
+        save_db(data)
+        return data
 
 def save_db(data):
     with open(DB_FILE, "w") as f:
