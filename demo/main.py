@@ -25,7 +25,7 @@ LOG = []
 _battle_lock = threading.Lock()
 _battle = {"waiting": [], "results": [], "active": False}
 
-_db_write_lock = threading.Lock()
+_db_write_lock = threading.RLock()  # RLock permite reentrada na mesma thread
 _res_id_lock = threading.Lock()
 _res_id = [0]
 
@@ -161,9 +161,13 @@ def reserve_seat(req: ReserveRequest):
     # Simula latência de processamento — janela onde a race condition acontece
     time.sleep(2.0)
 
+    with _res_id_lock:
+        _res_id[0] += 1
+        res_num = _res_id[0]
+
     seat["available"] = False
     reservation = {
-        "id": f"res-{len(db['reservations']) + 1}",
+        "id": f"res-{res_num}",
         "user": req.user_name,
         "session_id": req.session_id,
         "seat_id": req.seat_id,
@@ -212,7 +216,7 @@ def battle_join_page():
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CineOrdem — Batalha ao Vivo</title>
+  <title>CineOrdem</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -221,56 +225,84 @@ def battle_join_page():
       min-height: 100vh; display: flex;
       align-items: center; justify-content: center;
     }
-    .card {
-      background: #1a1a1a; border-radius: 16px;
-      padding: 36px 28px; max-width: 420px;
-      width: 90%; text-align: center;
+    .screen {
+      background: #1a1a1a; border-radius: 20px;
+      padding: 40px 28px; max-width: 400px;
+      width: 92%; text-align: center;
+      transition: opacity 0.3s;
     }
-    h1 { font-size: 1.6rem; margin-bottom: 6px; }
-    .subtitle { color: #888; font-size: 0.9rem; margin-bottom: 28px; line-height: 1.5; }
+    .icon { font-size: 3rem; margin-bottom: 12px; }
+    h1 { font-size: 1.5rem; margin-bottom: 6px; }
+    .sub { color: #777; font-size: 0.88rem; line-height: 1.6; margin-bottom: 28px; }
     input {
       width: 100%; padding: 14px 16px;
-      border-radius: 10px; border: 1px solid #333;
-      background: #111; color: #fff;
-      font-size: 1rem; margin-bottom: 14px;
-      outline: none; transition: border-color 0.2s;
+      border-radius: 12px; border: 1.5px solid #2a2a2a;
+      background: #111; color: #fff; font-size: 1rem;
+      margin-bottom: 12px; outline: none;
+      transition: border-color 0.2s;
     }
     input:focus { border-color: #e50914; }
-    button {
-      width: 100%; padding: 14px;
-      border-radius: 10px; border: none;
+    .btn {
+      width: 100%; padding: 15px;
+      border-radius: 12px; border: none;
       background: #e50914; color: #fff;
       font-size: 1rem; font-weight: 700;
-      cursor: pointer; transition: opacity 0.2s;
+      cursor: pointer; letter-spacing: 0.3px;
     }
-    button:disabled { background: #333; color: #666; cursor: default; }
-    .status { margin-top: 20px; font-size: 0.95rem; min-height: 26px; }
-    .success { color: #4caf50; font-weight: 600; }
-    .error   { color: #e50914; }
-    .waiting { color: #888; }
+    .btn:disabled { background: #2a2a2a; color: #555; cursor: default; }
+    .badge {
+      display: inline-block; margin-top: 20px;
+      padding: 8px 18px; border-radius: 20px;
+      font-size: 0.85rem; font-weight: 600;
+    }
+    .badge-wait   { background: #1e1e1e; color: #888; border: 1px solid #333; }
+    .badge-run    { background: #1a1200; color: #f0a500; border: 1px solid #f0a500; }
+    .badge-ok     { background: #0a1f0a; color: #4caf50; border: 1px solid #4caf50; }
+    .badge-denied { background: #1f0a0a; color: #e50914; border: 1px solid #e50914; }
+    .ticket {
+      margin-top: 24px; padding: 20px;
+      background: #111; border-radius: 14px;
+      border: 1px solid #2a2a2a; text-align: left;
+    }
+    .ticket-row { display: flex; justify-content: space-between; margin-bottom: 10px; }
+    .ticket-label { color: #555; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.5px; }
+    .ticket-value { font-size: 0.95rem; font-weight: 600; }
+    .ticket-id { color: #e50914; font-size: 1.1rem; font-weight: 700; letter-spacing: 1px; }
+    .dots::after {
+      content: '';
+      animation: dots 1.4s infinite;
+    }
+    @keyframes dots {
+      0%   { content: ''; }
+      33%  { content: '.'; }
+      66%  { content: '..'; }
+      100% { content: '...'; }
+    }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h1>🎬 CineOrdem</h1>
-    <p class="subtitle">
-      Assento A1 · Homem-Aranha · 19:00<br>
-      Todo mundo vai tentar reservar ao mesmo tempo.
-    </p>
-    <input id="name" type="text" placeholder="Seu nome" autofocus autocomplete="off" />
-    <button id="btn" onclick="join()">Entrar na Batalha</button>
-    <div class="status" id="status"></div>
+  <div class="screen" id="screen">
+    <div class="icon">🎬</div>
+    <h1>CineOrdem</h1>
+    <p class="sub">Assento A1 · Homem-Aranha · 19:00<br>Todo mundo vai tentar reservar ao mesmo tempo.</p>
+    <input id="nameInput" type="text" placeholder="Seu nome" autofocus autocomplete="off" />
+    <button class="btn" id="btn" onclick="join()">Entrar na Batalha</button>
   </div>
+
   <script>
+    let myName = '';
+    let myPosition = 0;
+    let pollTimer = null;
+
     async function join() {
-      const name = document.getElementById('name').value.trim();
-      if (!name) { shake(); return; }
-      const btn = document.getElementById('btn');
-      const status = document.getElementById('status');
-      btn.disabled = true;
-      btn.textContent = 'Entrando...';
-      status.className = 'status waiting';
-      status.textContent = 'Aguardando...';
+      const name = document.getElementById('nameInput').value.trim();
+      if (!name) {
+        const input = document.getElementById('nameInput');
+        input.style.borderColor = '#e50914';
+        setTimeout(() => input.style.borderColor = '#2a2a2a', 900);
+        return;
+      }
+      setBtn('Entrando...', true);
       try {
         const res = await fetch('/battle/join', {
           method: 'POST',
@@ -279,28 +311,110 @@ def battle_join_page():
         });
         const data = await res.json();
         if (res.ok) {
-          status.className = 'status success';
-          status.textContent = `✅ Posição ${data.position} — aguarde o professor iniciar!`;
-          btn.textContent = 'Na fila!';
+          myName = name;
+          myPosition = data.position;
+          showWaiting();
+          startPolling();
         } else {
-          status.className = 'status error';
-          status.textContent = data.detail || 'Erro ao entrar.';
-          btn.disabled = false;
-          btn.textContent = 'Tentar novamente';
+          setBtn('Entrar na Batalha', false);
+          showBadge(data.detail || 'Erro ao entrar.', 'badge-denied');
         }
       } catch (e) {
-        status.className = 'status error';
-        status.textContent = 'Erro de conexão.';
-        btn.disabled = false;
-        btn.textContent = 'Tentar novamente';
+        setBtn('Entrar na Batalha', false);
+        showBadge('Erro de conexão.', 'badge-denied');
       }
     }
-    function shake() {
-      const input = document.getElementById('name');
-      input.style.borderColor = '#e50914';
-      setTimeout(() => input.style.borderColor = '#333', 800);
+
+    function startPolling() {
+      pollTimer = setInterval(async () => {
+        try {
+          const res = await fetch('/battle/status');
+          const s = await res.json();
+          if (s.active) {
+            showRunning();
+          } else if (s.finished) {
+            clearInterval(pollTimer);
+            const myResult = s.results.find(r => r.user === myName);
+            showResult(myResult);
+          }
+        } catch (e) { /* ignora falha de rede pontual */ }
+      }, 800);
     }
-    document.getElementById('name').addEventListener('keydown', e => {
+
+    function showWaiting() {
+      document.getElementById('screen').innerHTML = `
+        <div class="icon">🎟️</div>
+        <h1>Na fila!</h1>
+        <p class="sub">Posição <strong>#${myPosition}</strong><br>Aguardando o professor iniciar<span class="dots"></span></p>
+        <span class="badge badge-wait">Em espera</span>
+      `;
+    }
+
+    function showRunning() {
+      document.getElementById('screen').innerHTML = `
+        <div class="icon">⚔️</div>
+        <h1>Batalha em andamento</h1>
+        <p class="sub">Processando sua reserva<span class="dots"></span></p>
+        <span class="badge badge-run">Em andamento</span>
+      `;
+    }
+
+    function showResult(result) {
+      if (!result || result.status === 'rejected') {
+        document.getElementById('screen').innerHTML = `
+          <div class="icon">❌</div>
+          <h1>Reserva Negada</h1>
+          <p class="sub">O assento A1 já estava ocupado<br>quando você chegou.</p>
+          <span class="badge badge-denied">Não confirmado</span>
+        `;
+        return;
+      }
+      document.getElementById('screen').innerHTML = `
+        <div class="icon">✅</div>
+        <h1>Reserva Confirmada!</h1>
+        <div class="ticket">
+          <div class="ticket-row">
+            <span class="ticket-label">ID</span>
+            <span class="ticket-value ticket-id">${result.reservation_id}</span>
+          </div>
+          <div class="ticket-row">
+            <span class="ticket-label">Nome</span>
+            <span class="ticket-value">${result.user}</span>
+          </div>
+          <div class="ticket-row">
+            <span class="ticket-label">Assento</span>
+            <span class="ticket-value">${result.seat_id}</span>
+          </div>
+          <div class="ticket-row">
+            <span class="ticket-label">Sessão</span>
+            <span class="ticket-value">${result.time}</span>
+          </div>
+          <div class="ticket-row" style="margin-bottom:0">
+            <span class="ticket-label">Filme</span>
+            <span class="ticket-value" style="font-size:0.82rem;max-width:60%;text-align:right">${result.movie}</span>
+          </div>
+        </div>
+        <span class="badge badge-ok" style="margin-top:16px">Confirmado</span>
+      `;
+    }
+
+    function setBtn(text, disabled) {
+      const btn = document.getElementById('btn');
+      if (btn) { btn.textContent = text; btn.disabled = disabled; }
+    }
+
+    function showBadge(msg, cls) {
+      let el = document.getElementById('badge');
+      if (!el) {
+        el = document.createElement('span');
+        el.id = 'badge';
+        document.getElementById('screen').appendChild(el);
+      }
+      el.className = 'badge ' + cls;
+      el.textContent = msg;
+    }
+
+    document.getElementById('nameInput')?.addEventListener('keydown', e => {
       if (e.key === 'Enter') join();
     });
   </script>
@@ -324,10 +438,13 @@ def battle_join(req: BattleJoinRequest):
 
 @app.get("/battle/status", summary="👥 Ver quantos estão esperando")
 def battle_status():
+    results = list(_battle["results"])
     return {
         "waiting": len(_battle["waiting"]),
         "players": _battle["waiting"],
-        "active": _battle["active"]
+        "active": _battle["active"],
+        "finished": not _battle["active"] and len(results) > 0,
+        "results": results
     }
 
 
@@ -348,6 +465,7 @@ def battle_start():
     results_lock = threading.Lock()
 
     def try_reserve(user_name: str):
+        # Leitura inicial — todos leem ao mesmo tempo e veem available=True
         db = load_db()
         session = next((s for s in db["sessions"] if s["id"] == "sess-1"), None)
         seat = next((s for s in session["seats"] if s["id"] == "A1"), None)
@@ -355,7 +473,7 @@ def battle_start():
         if not seat["available"]:
             log(f"  ✗ {user_name} — assento já reservado quando chegou")
             with results_lock:
-                results.append({"user": user_name, "status": "rejected"})
+                results.append({"user": user_name, "status": "rejected", "seat_id": "A1"})
             return
 
         log(f"  ✓ {user_name} passou da verificação — processando...")
@@ -367,7 +485,6 @@ def battle_start():
             _res_id[0] += 1
             res_num = _res_id[0]
 
-        seat["available"] = False
         reservation = {
             "id": f"res-{res_num}",
             "user": user_name,
@@ -376,12 +493,28 @@ def battle_start():
             "movie": session["movie"],
             "time": session["time"]
         }
-        db["reservations"].append(reservation)
-        save_db(db)
+
+        # Recarrega o banco dentro do lock para acumular todas as reservas no arquivo
+        with _db_write_lock:
+            current_db = load_db()
+            for sess in current_db["sessions"]:
+                if sess["id"] == "sess-1":
+                    for s in sess["seats"]:
+                        if s["id"] == "A1":
+                            s["available"] = False
+            current_db["reservations"].append(reservation)
+            save_db(current_db)
 
         log(f"  ★ {user_name} — reserva confirmada ({reservation['id']})")
         with results_lock:
-            results.append({"user": user_name, "status": "confirmed", "reservation_id": reservation["id"]})
+            results.append({
+                "user": user_name,
+                "status": "confirmed",
+                "reservation_id": reservation["id"],
+                "seat_id": "A1",
+                "movie": session["movie"],
+                "time": session["time"]
+            })
 
     threads = [threading.Thread(target=try_reserve, args=(u,)) for u in players]
     for t in threads:
