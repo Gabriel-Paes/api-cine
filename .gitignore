@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 data.json
 data_demo.json
+reservations.json
 .env
 .env.local
 .claude
